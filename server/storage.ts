@@ -22,7 +22,7 @@ import {
   type CertificateAuditLog,
   type InsertCertificateAuditLog,
   type QrPlacementConfig,
-} from "@shared/schema";
+} from "../shared/schema";
 
 export interface IssueCertificateInput {
   fullName: string;

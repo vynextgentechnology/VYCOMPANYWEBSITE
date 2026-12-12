@@ -2,7 +2,7 @@ import type { Express, Request } from "express";
 import { z } from "zod";
 import QRCode from "qrcode";
 import { storage } from "../storage";
-import { qrPlacementSchema, type CertificateWithStudent, type PublicVerificationCertificate } from "@shared/schema";
+import { qrPlacementSchema, type CertificateWithStudent, type PublicVerificationCertificate } from "../../shared/schema";
 import {
   clearAdminSessionCookie,
   getAuthenticatedAdmin,

@@ -6,7 +6,7 @@ import type {
   ContactMessage,
   InsertJobApplication,
   JobApplication
-} from "@shared/schema";
+} from "../shared/schema";
 
 
 const COMPANY_NOTIFICATION_EMAIL = "vynextgentechnology@gmail.com";

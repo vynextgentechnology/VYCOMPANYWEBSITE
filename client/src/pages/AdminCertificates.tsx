@@ -228,6 +228,15 @@ export default function AdminCertificates() {
           return;
         }
         const sessionRes = await adminFetch("/api/admin/session");
+        if (!sessionRes.ok) {
+          const text = await sessionRes.text();
+          toast({
+            title: `Server Error (${sessionRes.status})`,
+            description: text.slice(0, 140) || "Backend /api/admin/session failed.",
+            variant: "destructive",
+          });
+          return;
+        }
         const sessionData = await sessionRes.json();
         if (!sessionData.authenticated) {
           await supabase.auth.signOut();
