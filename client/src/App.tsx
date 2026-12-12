@@ -22,6 +22,8 @@ const BillingSoftware = lazy(() => import("@/pages/BillingSoftware"));
 const Internship = lazy(() => import("@/pages/Internship"));
 const Enquiry = lazy(() => import("@/pages/Enquiry"));
 const Careers = lazy(() => import("@/pages/Careers"));
+const VerifyCertificate = lazy(() => import("@/pages/VerifyCertificate"));
+const AdminCertificates = lazy(() => import("@/pages/AdminCertificates"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 
 // Heavy AI chatbot widget loaded lazily on demand
@@ -119,6 +121,9 @@ function Router() {
           <Route path="/enquiry" component={Enquiry} />
           <Route path="/contact" component={Enquiry} />
           <Route path="/order" component={Enquiry} />
+          <Route path="/verify" component={VerifyCertificate} />
+          <Route path="/verify/:verificationToken" component={VerifyCertificate} />
+          <Route path="/admin/certificates" component={AdminCertificates} />
           <Route component={NotFound} />
         </Switch>
       </Suspense>

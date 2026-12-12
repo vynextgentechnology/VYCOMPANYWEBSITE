@@ -10,7 +10,8 @@ import {
   Layers, 
   GraduationCap, 
   ArrowRight,
-  Briefcase
+  Briefcase,
+  ShieldCheck
 } from "lucide-react";
 import { FaWhatsapp } from "react-icons/fa";
 
@@ -268,6 +269,18 @@ export function Navigation() {
               </Link>
 
               <Link
+                href="/verify"
+                className={`flex items-center gap-1.5 text-xs lg:text-sm font-semibold transition-colors py-2 whitespace-nowrap ${
+                  isHome
+                    ? "text-slate-300 hover:text-cyan-300"
+                    : location.startsWith("/verify") ? "text-blue-600 font-bold" : "text-slate-600 hover:text-blue-600"
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Verify Certificate</span>
+              </Link>
+
+              <Link
                 href="/enquiry"
                 className={`text-xs lg:text-sm font-semibold transition-colors py-2 ${
                   isHome ? "text-slate-300 hover:text-cyan-300" : "text-slate-600 hover:text-blue-600"
@@ -494,6 +507,19 @@ export function Navigation() {
                     }`}>
                       Hiring
                     </span>
+                  </Link>
+
+                  <Link
+                    href="/verify"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className={`flex items-center gap-2.5 min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold transition-colors ${
+                      location.startsWith("/verify")
+                        ? isHome ? "text-cyan-400 bg-slate-900/70 border border-cyan-500/30" : "text-blue-600 bg-blue-50 border border-blue-200"
+                        : isHome ? "text-slate-200 hover:text-cyan-400 hover:bg-slate-900/50" : "text-slate-800 hover:bg-slate-100"
+                    }`}
+                  >
+                    <ShieldCheck className="w-5 h-5 text-cyan-400" />
+                    <span>Verify Certificate</span>
                   </Link>
 
                   <Link

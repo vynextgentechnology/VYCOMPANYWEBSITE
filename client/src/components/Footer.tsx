@@ -149,6 +149,12 @@ export function Footer() {
             <Link href="/internship" className="hover:text-white transition-colors">
               Tech Internship
             </Link>
+            <Link href="/verify" className="hover:text-cyan-400 transition-colors">
+              Verify Certificate
+            </Link>
+            <Link href="/admin/certificates" className="hover:text-cyan-400 transition-colors">
+              Admin Portal
+            </Link>
           </div>
         </div>
 

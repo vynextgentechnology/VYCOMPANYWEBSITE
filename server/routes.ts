@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { api } from "@shared/routes";
 import { z } from "zod";
 import { sendEnquiryNotification, sendContactNotification, sendCareerApplicationNotification } from "./mailer";
+import { registerCertifyRoutes } from "./certify/routes";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -88,6 +89,9 @@ export async function registerRoutes(
     res.setHeader("Content-Length", samplePdfContent.length.toString());
     res.status(200).send(samplePdfContent);
   });
+
+  // Register VY CERTIFY routes
+  registerCertifyRoutes(app);
 
   return httpServer;
 }
