@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "tsx server/index.ts",
-    "build": "vite build",
+    "build": "vite build && tsx script/build-api.ts",
     "build:server": "tsx script/build.ts",
     "start": "node dist/index.cjs",
     "check": "tsc",
