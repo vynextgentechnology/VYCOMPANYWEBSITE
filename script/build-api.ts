@@ -3,7 +3,7 @@ import { build } from "esbuild";
 async function buildApi() {
   await build({
     entryPoints: ["server/vercel.ts"],
-    outfile: "api/index.cjs",
+    outfile: "api/_bundle.cjs",
     bundle: true,
     platform: "node",
     target: "node20",
