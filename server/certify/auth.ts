@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type { Request, Response, NextFunction } from "express";
 import { rateLimit } from "express-rate-limit";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 const COOKIE_NAME = "vy_admin_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -12,8 +13,31 @@ function getSessionSecret(): string {
   return process.env.SESSION_SECRET || DEV_EPHEMERAL_SECRET;
 }
 
+let cachedSupabaseServer: SupabaseClient | null = null;
+
+export function isSupabaseAuthConfigured(): boolean {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  return Boolean(url && url.trim() && key && key.trim());
+}
+
+function getSupabaseServerClient(): SupabaseClient | null {
+  if (!isSupabaseAuthConfigured()) return null;
+  if (!cachedSupabaseServer) {
+    const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)!.trim();
+    const key = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY)!.trim();
+    cachedSupabaseServer = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+  return cachedSupabaseServer;
+}
+
 export function isAdminConfigured(): boolean {
-  return Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.trim().length > 0);
+  return (
+    isSupabaseAuthConfigured() ||
+    Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.trim().length > 0)
+  );
 }
 
 export function getAdminUsername(): string {
@@ -24,7 +48,6 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) {
-    // Perform a dummy comparison to avoid leaking length timing
     crypto.timingSafeEqual(bufA, bufA);
     return false;
   }
@@ -32,9 +55,9 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 }
 
 export function verifyAdminCredentials(username: string, password: string): boolean {
-  if (!isAdminConfigured()) return false;
+  if (!process.env.ADMIN_PASSWORD || !process.env.ADMIN_PASSWORD.trim()) return false;
   const expectedUser = getAdminUsername();
-  const expectedPass = process.env.ADMIN_PASSWORD!.trim();
+  const expectedPass = process.env.ADMIN_PASSWORD.trim();
   return timingSafeEqualStr(username.trim(), expectedUser) && timingSafeEqualStr(password, expectedPass);
 }
 
@@ -92,7 +115,40 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return cookies;
 }
 
-export function getAuthenticatedAdmin(req: Request): string | null {
+/**
+ * Verifies a Supabase JWT from `Authorization: Bearer <token>`.
+ * Uses `app_metadata.role === 'admin'` (never `user_metadata`).
+ */
+export async function verifySupabaseBearerAdmin(req: Request): Promise<string | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+  const jwt = authHeader.slice("Bearer ".length).trim();
+  if (!jwt) return null;
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) return null;
+
+  const { data, error } = await supabase.auth.getUser(jwt);
+  if (error || !data?.user) return null;
+
+  const role = data.user.app_metadata?.role;
+  const allowlistedEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const userEmail = data.user.email?.toLowerCase();
+
+  if (role === "admin" || (allowlistedEmail && userEmail === allowlistedEmail)) {
+    return data.user.email || data.user.id;
+  }
+  return null;
+}
+
+export async function getAuthenticatedAdmin(req: Request): Promise<string | null> {
+  // 1. Check Supabase Bearer JWT if configured
+  if (isSupabaseAuthConfigured()) {
+    const supaAdmin = await verifySupabaseBearerAdmin(req);
+    if (supaAdmin) return supaAdmin;
+  }
+
+  // 2. Fallback to signed HTTP-only local admin cookie
   const cookies = parseCookies(req.headers.cookie);
   const payload = verifySessionToken(cookies[COOKIE_NAME]);
   return payload ? payload.sub : null;
@@ -114,13 +170,17 @@ export function clearAdminSessionCookie(res: Response) {
   res.clearCookie(COOKIE_NAME, { path: "/" });
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  const adminUser = getAuthenticatedAdmin(req);
-  if (!adminUser) {
-    return res.status(401).json({ message: "Unauthorized. Administrator login required." });
+export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  try {
+    const adminUser = await getAuthenticatedAdmin(req);
+    if (!adminUser) {
+      return res.status(401).json({ message: "Unauthorized. Administrator login required." });
+    }
+    (req as any).adminUser = adminUser;
+    next();
+  } catch {
+    return res.status(401).json({ message: "Unauthorized. Invalid or expired session." });
   }
-  (req as any).adminUser = adminUser;
-  next();
 }
 
 export const loginRateLimiter = rateLimit({

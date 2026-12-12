@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 import { QrPlacementPreview } from "@/components/certify/QrPlacementPreview";
 import {
   calculateInclusiveDuration,
@@ -76,9 +77,28 @@ export default function AdminCertificates() {
   const [authenticated, setAuthenticated] = useState(false);
   const [adminConfigured, setAdminConfigured] = useState(true);
   const [adminUsername, setAdminUsername] = useState("");
-  const [loginUser, setLoginUser] = useState("admin");
+  const [authMode, setAuthMode] = useState<"supabase" | "local">(
+    isSupabaseConfigured() ? "supabase" : "local"
+  );
+  const [loginUser, setLoginUser] = useState(isSupabaseConfigured() ? "" : "admin");
   const [loginPass, setLoginPass] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
+
+  const adminFetch = async (url: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers || {});
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+    }
+    return fetch(url, {
+      ...init,
+      headers,
+      credentials: "include",
+    });
+  };
 
   // Active tab
   const [activeTab, setActiveTab] = useState<"upload" | "manage" | "audit">("upload");
@@ -132,10 +152,13 @@ export default function AdminCertificates() {
   const checkSession = async () => {
     setAuthLoading(true);
     try {
-      const res = await fetch("/api/admin/session", { credentials: "include" });
+      const res = await adminFetch("/api/admin/session");
       const data = await res.json();
       setAuthenticated(Boolean(data.authenticated));
       setAdminConfigured(data.configured !== false);
+      if (data.authMode === "supabase" || data.authMode === "local") {
+        setAuthMode(data.authMode);
+      }
       if (data.username) setAdminUsername(data.username);
     } catch {
       setAuthenticated(false);
@@ -156,9 +179,7 @@ export default function AdminCertificates() {
       if (courseFilter !== "ALL") params.set("course", courseFilter);
       if (statusFilter !== "ALL") params.set("status", statusFilter);
       if (dateFilter.trim()) params.set("date", dateFilter.trim());
-      const res = await fetch(`/api/admin/certificates?${params.toString()}`, {
-        credentials: "include",
-      });
+      const res = await adminFetch(`/api/admin/certificates?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setManagedCerts(data.certificates || []);
@@ -171,9 +192,7 @@ export default function AdminCertificates() {
   const fetchAuditLogs = async () => {
     setLoadingLogs(true);
     try {
-      const res = await fetch("/api/admin/audit-logs?limit=150", {
-        credentials: "include",
-      });
+      const res = await adminFetch("/api/admin/audit-logs?limit=150");
       if (res.ok) {
         const data = await res.json();
         setAuditLogs(data.logs || []);
@@ -195,6 +214,37 @@ export default function AdminCertificates() {
     e.preventDefault();
     setLoginSubmitting(true);
     try {
+      if (supabase && authMode === "supabase") {
+        const { data: authData, error } = await supabase.auth.signInWithPassword({
+          email: loginUser.trim(),
+          password: loginPass,
+        });
+        if (error || !authData.session) {
+          toast({
+            title: "Login failed",
+            description: error?.message || "Invalid email or password.",
+            variant: "destructive",
+          });
+          return;
+        }
+        const sessionRes = await adminFetch("/api/admin/session");
+        const sessionData = await sessionRes.json();
+        if (!sessionData.authenticated) {
+          await supabase.auth.signOut();
+          toast({
+            title: "Access Denied",
+            description: "Your Supabase account does not have administrator privileges (app_metadata.role = 'admin').",
+            variant: "destructive",
+          });
+          return;
+        }
+        setAuthenticated(true);
+        setAdminUsername(sessionData.username || loginUser.trim());
+        setLoginPass("");
+        toast({ title: "Signed in", description: `Welcome, ${sessionData.username || loginUser.trim()}` });
+        return;
+      }
+
       const res = await fetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -218,6 +268,9 @@ export default function AdminCertificates() {
   };
 
   const handleLogout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
     await fetch("/api/admin/logout", { method: "POST", credentials: "include" });
     setAuthenticated(false);
     setAdminUsername("");
@@ -254,10 +307,9 @@ export default function AdminCertificates() {
       setPdfFingerprint(fingerprint);
 
       // Check if this exact PDF was already issued
-      const fpRes = await fetch("/api/admin/certificates/check-fingerprint", {
+      const fpRes = await adminFetch("/api/admin/certificates/check-fingerprint", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({ fingerprint }),
       });
       if (fpRes.ok) {
@@ -383,10 +435,9 @@ export default function AdminCertificates() {
         };
       })
     );
-    await fetch("/api/admin/audit-logs", {
+    await adminFetch("/api/admin/audit-logs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      credentials: "include",
       body: JSON.stringify({
         action: "REPROCESS_PDF",
         targetType: "BATCH",
@@ -441,10 +492,9 @@ export default function AdminCertificates() {
         })),
       };
 
-      const res = await fetch("/api/admin/certificates/issue", {
+      const res = await adminFetch("/api/admin/certificates/issue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -549,10 +599,9 @@ export default function AdminCertificates() {
   const handleSaveEdit = async () => {
     if (!editingCert) return;
     const dur = calculateInclusiveDuration(editForm.startDate, editForm.completionDate);
-    const res = await fetch(`/api/admin/certificates/${editingCert.id}`, {
+    const res = await adminFetch(`/api/admin/certificates/${editingCert.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      credentials: "include",
       body: JSON.stringify({
         fullName: editForm.fullName,
         courseName: editForm.courseName,
@@ -581,10 +630,9 @@ export default function AdminCertificates() {
 
   const handleRevoke = async () => {
     if (!revokingCert) return;
-    const res = await fetch(`/api/admin/certificates/${revokingCert.id}/revoke`, {
+    const res = await adminFetch(`/api/admin/certificates/${revokingCert.id}/revoke`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      credentials: "include",
       body: JSON.stringify({ reason: revokeReason.trim() || "Revoked by administrator" }),
     });
     if (!res.ok) {
@@ -599,9 +647,8 @@ export default function AdminCertificates() {
   };
 
   const handleRestore = async (cert: CertificateWithStudent) => {
-    const res = await fetch(`/api/admin/certificates/${cert.id}/restore`, {
+    const res = await adminFetch(`/api/admin/certificates/${cert.id}/restore`, {
       method: "POST",
-      credentials: "include",
     });
     if (res.ok) {
       await fetchManagedCerts();
@@ -612,9 +659,8 @@ export default function AdminCertificates() {
   const handleRemoveAll = async () => {
     setRemovingAll(true);
     try {
-      const res = await fetch("/api/admin/certificates", {
+      const res = await adminFetch("/api/admin/certificates", {
         method: "DELETE",
-        credentials: "include",
       });
       const data = await res.json();
       if (!res.ok) {
@@ -693,10 +739,14 @@ export default function AdminCertificates() {
 
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <Label className="text-xs text-slate-300">Username</Label>
+                <Label className="text-xs text-slate-300">
+                  {authMode === "supabase" ? "Admin Email (Supabase Auth)" : "Username"}
+                </Label>
                 <Input
+                  type={authMode === "supabase" ? "email" : "text"}
                   value={loginUser}
                   onChange={(e) => setLoginUser(e.target.value)}
+                  placeholder={authMode === "supabase" ? "admin@vynextgentechnology.in" : "admin"}
                   required
                   className="mt-1 bg-slate-950 border-slate-700 text-white"
                 />

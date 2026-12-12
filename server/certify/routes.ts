@@ -7,6 +7,7 @@ import {
   clearAdminSessionCookie,
   getAuthenticatedAdmin,
   isAdminConfigured,
+  isSupabaseAuthConfigured,
   loginRateLimiter,
   requireAdmin,
   setAdminSessionCookie,
@@ -84,12 +85,13 @@ export function registerCertifyRoutes(app: Express) {
   // --------------------------------------------------------------------------
   // Admin Authentication
   // --------------------------------------------------------------------------
-  app.get("/api/admin/session", (req, res) => {
-    const username = getAuthenticatedAdmin(req);
+  app.get("/api/admin/session", async (req, res) => {
+    const username = await getAuthenticatedAdmin(req);
     res.json({
       authenticated: Boolean(username),
       username: username ?? undefined,
       configured: isAdminConfigured(),
+      authMode: isSupabaseAuthConfigured() ? "supabase" : "local",
     });
   });
 
