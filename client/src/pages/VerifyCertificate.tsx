@@ -325,7 +325,7 @@ export default function VerifyCertificate() {
         </div>
 
         {/* Three Verification Methods */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {/* A. Scan QR Code via Camera */}
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between space-y-4">
             <div className="space-y-2">
@@ -383,7 +383,7 @@ export default function VerifyCertificate() {
           {/* C. Enter Student ID */}
           <form
             onSubmit={handleStudentIdLookup}
-            className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between space-y-4"
+            className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between space-y-4 sm:col-span-2 lg:col-span-1"
           >
             <div className="space-y-2">
               <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">

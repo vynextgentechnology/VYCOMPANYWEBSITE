@@ -1,5 +1,4 @@
-import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from "pdf-lib";
-import QRCode from "qrcode";
+import type { PDFPage, PDFFont } from "pdf-lib";
 import type { QrPlacementConfig } from "@shared/schema";
 
 export interface StampableRecord {
@@ -12,6 +11,7 @@ export interface StampableRecord {
 }
 
 export async function generateQrDataUrl(verificationUrl: string, widthPx = 512): Promise<string> {
+  const QRCode = (await import("qrcode")).default;
   return QRCode.toDataURL(verificationUrl, {
     width: widthPx,
     margin: 2,
@@ -37,7 +37,8 @@ function stampOnPage(
   page: PDFPage,
   qrImage: any,
   font: PDFFont,
-  record: StampableRecord
+  record: StampableRecord,
+  rgbFn: (r: number, g: number, b: number) => any
 ) {
   const { placement, publicStudentId } = record;
   const { width: pageWidth, height: pageHeight } = page.getSize();
@@ -58,7 +59,7 @@ function stampOnPage(
     y: qrY,
     width: qrSize,
     height: qrSize,
-    color: rgb(1, 1, 1),
+    color: rgbFn(1, 1, 1),
   });
 
   page.drawImage(qrImage, {
@@ -86,7 +87,7 @@ function stampOnPage(
     y: textY,
     size: fontSize,
     font,
-    color: rgb(0.05, 0.1, 0.22),
+    color: rgbFn(0.05, 0.1, 0.22),
   });
 
   if (placement.showCaption) {
@@ -104,7 +105,7 @@ function stampOnPage(
         y: capY,
         size: captionSize,
         font,
-        color: rgb(0.25, 0.32, 0.45),
+        color: rgbFn(0.25, 0.32, 0.45),
       });
     }
   }
@@ -119,6 +120,7 @@ export async function stampCompletePdf(
   originalPdfBytes: ArrayBuffer,
   records: StampableRecord[]
 ): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const pdfDoc = await PDFDocument.load(originalPdfBytes.slice(0));
   const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const pages = pdfDoc.getPages();
@@ -129,7 +131,7 @@ export async function stampCompletePdf(
 
     const qrDataUrl = await generateQrDataUrl(record.verificationUrl, 512);
     const qrImage = await pdfDoc.embedPng(dataUrlToUint8Array(qrDataUrl));
-    stampOnPage(pages[pageIndex], qrImage, font, record);
+    stampOnPage(pages[pageIndex], qrImage, font, record, rgb);
   }
 
   return pdfDoc.save();
@@ -143,6 +145,7 @@ export async function createSingleStampedPdf(
   originalPdfBytes: ArrayBuffer,
   record: StampableRecord
 ): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const srcDoc = await PDFDocument.load(originalPdfBytes.slice(0));
   const outDoc = await PDFDocument.create();
   const pageIndex = record.pageNumber - 1;
@@ -153,7 +156,7 @@ export async function createSingleStampedPdf(
   const qrDataUrl = await generateQrDataUrl(record.verificationUrl, 512);
   const qrImage = await outDoc.embedPng(dataUrlToUint8Array(qrDataUrl));
 
-  stampOnPage(outDoc.getPages()[0], qrImage, font, record);
+  stampOnPage(outDoc.getPages()[0], qrImage, font, record, rgb);
   return outDoc.save();
 }
 

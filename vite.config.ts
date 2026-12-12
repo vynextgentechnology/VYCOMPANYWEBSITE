@@ -38,6 +38,7 @@ export default defineConfig({
           vendor: ["react", "react-dom", "wouter"],
           motion: ["framer-motion"],
           icons: ["lucide-react", "react-icons"],
+          supabase: ["@supabase/supabase-js"],
         },
       },
     },

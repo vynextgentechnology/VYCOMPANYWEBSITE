@@ -221,8 +221,9 @@ export function QrPlacementPreview({
                 left: `${leftPct}%`,
                 top: `${topPct}%`,
                 width: `${widthPct}%`,
+                touchAction: "none",
               }}
-              className="absolute cursor-grab active:cursor-grabbing group"
+              className="absolute cursor-grab active:cursor-grabbing group touch-none"
               title="Drag to reposition QR code & Student ID"
             >
               <div

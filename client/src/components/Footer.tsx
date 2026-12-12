@@ -130,7 +130,7 @@ export function Footer() {
           <p>
             &copy; {currentYear} VY NextGen Technology. All rights reserved.
           </p>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center md:justify-end gap-x-5 gap-y-2.5">
             <Link href="/" className="hover:text-white transition-colors">
               Home
             </Link>
