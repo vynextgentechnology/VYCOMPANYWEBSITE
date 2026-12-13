@@ -589,6 +589,34 @@ export default function AdminCertificates() {
     );
   };
 
+  const handleDownloadQrPng = async (
+    certId: number,
+    fullName: string,
+    publicStudentId: string
+  ) => {
+    try {
+      const res = await adminFetch(`/api/admin/certificates/${certId}/qr`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: "Failed to fetch QR code." }));
+        toast({
+          title: "QR Download Failed",
+          description: err.message || "Unauthorized or server error.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const blob = await res.blob();
+      const safeName = fullName.replace(/[^a-z0-9]+/gi, "_");
+      triggerBlobDownload(blob, `${safeName}_${publicStudentId}_QR.png`);
+    } catch {
+      toast({
+        title: "QR Download Failed",
+        description: "Network error while downloading QR code.",
+        variant: "destructive",
+      });
+    }
+  };
+
   const handleDownloadAllZip = async () => {
     if (!pdfBytes) return;
     const records = getStampableRecords();
@@ -1154,13 +1182,22 @@ export default function AdminCertificates() {
                                   >
                                     PDF
                                   </Button>
-                                  <a
-                                    href={`/api/admin/certificates/${issuedMatch.id}/qr`}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="inline-flex items-center h-7 px-2 text-[11px] rounded-md border border-slate-700 bg-slate-950 text-cyan-300 hover:bg-slate-800"
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDownloadQrPng(
+                                        issuedMatch.id,
+                                        issuedMatch.student.fullName,
+                                        issuedMatch.student.publicStudentId
+                                      );
+                                    }}
+                                    className="h-7 px-2 text-[11px] border-slate-700 bg-slate-950 text-cyan-300 hover:bg-slate-800"
                                   >
                                     QR PNG
-                                  </a>
+                                  </Button>
                                 </>
                               )}
                             </td>
@@ -1354,12 +1391,21 @@ export default function AdminCertificates() {
                           >
                             Verify
                           </a>
-                          <a
-                            href={`/api/admin/certificates/${cert.id}/qr`}
-                            className="inline-flex items-center h-7 px-2 rounded border border-slate-700 bg-slate-950 text-cyan-300 hover:bg-slate-800"
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              handleDownloadQrPng(
+                                cert.id,
+                                cert.student.fullName,
+                                cert.student.publicStudentId
+                              )
+                            }
+                            className="h-7 px-2 border-slate-700 bg-slate-950 text-cyan-300 hover:bg-slate-800"
                           >
                             QR PNG
-                          </a>
+                          </Button>
                           <Button
                             type="button"
                             variant="outline"
