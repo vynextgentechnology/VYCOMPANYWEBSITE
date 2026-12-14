@@ -133,6 +133,8 @@ export default function AdminCertificates() {
   // Edit / Revoke modals
   const [editingCert, setEditingCert] = useState<CertificateWithStudent | null>(null);
   const [editForm, setEditForm] = useState({
+    publicStudentId: "",
+    certificateId: "",
     fullName: "",
     courseName: "",
     programType: "",
@@ -706,6 +708,8 @@ export default function AdminCertificates() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        publicStudentId: editForm.publicStudentId,
+        certificateId: editForm.certificateId,
         fullName: editForm.fullName,
         courseName: editForm.courseName,
         programType: editForm.programType,
@@ -778,13 +782,13 @@ export default function AdminCertificates() {
       const deletedId = deletingCert.id;
       const deletedCertCode = deletingCert.certificateId;
       setDeletingCert(null);
-      setManagedCerts((prev) => prev.filter((c) => c.id !== deletedId));
+      await fetchManagedCerts();
       setIssuedBatch((prev) =>
         prev ? prev.filter((c) => c.id !== deletedId) : null
       );
       toast({
         title: "Certificate Deleted",
-        description: `Permanently deleted ${deletedCertCode}.`,
+        description: `Deleted ${deletedCertCode} and re-ordered remaining IDs.`,
       });
     } catch {
       toast({
@@ -1567,6 +1571,8 @@ export default function AdminCertificates() {
                             onClick={() => {
                               setEditingCert(cert);
                               setEditForm({
+                                publicStudentId: cert.student.publicStudentId,
+                                certificateId: cert.certificateId,
                                 fullName: cert.student.fullName,
                                 courseName: cert.courseName,
                                 programType: cert.programType,
@@ -1691,6 +1697,28 @@ export default function AdminCertificates() {
             Existing QR code continues to work after saving. If this correction affects text printed on the PDF, upload a corrected original PDF and reprocess.
           </div>
           <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-slate-300">Student ID</Label>
+                <Input
+                  value={editForm.publicStudentId}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, publicStudentId: e.target.value })
+                  }
+                  className="mt-1 bg-slate-950 border-slate-700 text-cyan-300 font-mono"
+                />
+              </div>
+              <div>
+                <Label className="text-xs text-slate-300">Certificate ID</Label>
+                <Input
+                  value={editForm.certificateId}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, certificateId: e.target.value })
+                  }
+                  className="mt-1 bg-slate-950 border-slate-700 text-white font-mono"
+                />
+              </div>
+            </div>
             <div>
               <Label className="text-xs text-slate-300">Student Name</Label>
               <Input

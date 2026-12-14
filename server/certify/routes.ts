@@ -69,6 +69,8 @@ const issueBatchSchema = z.object({
 });
 
 const updateCertSchema = z.object({
+  publicStudentId: z.string().min(2).max(64).optional(),
+  certificateId: z.string().min(2).max(64).optional(),
   fullName: z.string().min(2).max(160).optional(),
   courseName: z.string().min(2).max(160).optional(),
   programType: z.string().min(2).max(120).optional(),
@@ -215,22 +217,30 @@ export function registerCertifyRoutes(app: Express) {
       });
     }
 
-    const updated = await storage.updateCertificate(id, parsed.data);
-    if (!updated) {
-      return res.status(404).json({ message: "Certificate not found." });
+    try {
+      const updated = await storage.updateCertificate(id, parsed.data);
+      if (!updated) {
+        return res.status(404).json({ message: "Certificate not found." });
+      }
+
+      const actor = (req as any).adminUser as string;
+      await storage.createAuditLog({
+        actor,
+        action: "UPDATE_RECORD",
+        targetType: "CERTIFICATE",
+        targetId: updated.certificateId,
+        details: JSON.stringify(parsed.data),
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ certificate: updated });
+    } catch (err: any) {
+      if (err?.message?.includes("already exists")) {
+        return res.status(409).json({ message: err.message });
+      }
+      console.error("[VY CERTIFY] Update certificate failed:", err);
+      res.status(500).json({ message: "Failed to update certificate." });
     }
-
-    const actor = (req as any).adminUser as string;
-    await storage.createAuditLog({
-      actor,
-      action: "UPDATE_RECORD",
-      targetType: "CERTIFICATE",
-      targetId: updated.certificateId,
-      details: JSON.stringify(parsed.data),
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({ certificate: updated });
   });
 
   app.post("/api/admin/certificates/:id/revoke", requireAdmin, async (req, res) => {

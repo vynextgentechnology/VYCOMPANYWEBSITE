@@ -193,6 +193,16 @@ function generateVerificationToken() {
 function formatSeqId(prefix, year, seq) {
   return `${prefix}-${year}-${String(seq).padStart(6, "0")}`;
 }
+function extractIdYear(idValue, fallbackDate) {
+  const match = idValue.match(/^VY-(?:STU|CERT)-(\d{4})-/i);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isInteger(parsed) && parsed >= 2e3 && parsed <= 2100) {
+      return parsed;
+    }
+  }
+  return new Date(fallbackDate).getFullYear();
+}
 var DatabaseStorage = class {
   async createContactMessage(message) {
     if (!db) throw new Error("Database not connected");
@@ -314,7 +324,7 @@ var DatabaseStorage = class {
         )
       );
     }
-    const rows = await db.select({ cert: certificates, student: students }).from(certificates).innerJoin(students, (0, import_drizzle_orm.eq)(certificates.studentId, students.id)).where(conditions.length > 0 ? (0, import_drizzle_orm.and)(...conditions) : void 0).orderBy((0, import_drizzle_orm.desc)(certificates.createdAt));
+    const rows = await db.select({ cert: certificates, student: students }).from(certificates).innerJoin(students, (0, import_drizzle_orm.eq)(certificates.studentId, students.id)).where(conditions.length > 0 ? (0, import_drizzle_orm.and)(...conditions) : void 0).orderBy((0, import_drizzle_orm.desc)(certificates.createdAt), (0, import_drizzle_orm.desc)(certificates.id));
     return rows.map((r) => ({ ...r.cert, student: r.student }));
   }
   async getCertificateById(id) {
@@ -333,17 +343,30 @@ var DatabaseStorage = class {
     if (!db) throw new Error("Database not connected");
     const rows = await db.select({ cert: certificates, student: students }).from(certificates).innerJoin(students, (0, import_drizzle_orm.eq)(certificates.studentId, students.id)).where(
       (0, import_drizzle_orm.ilike)(students.publicStudentId, publicStudentId.trim())
-    ).orderBy((0, import_drizzle_orm.desc)(certificates.createdAt));
+    ).orderBy((0, import_drizzle_orm.desc)(certificates.createdAt), (0, import_drizzle_orm.desc)(certificates.id));
     return rows.map((r) => ({ ...r.cert, student: r.student }));
   }
   async updateCertificate(id, updates) {
     if (!db) throw new Error("Database not connected");
     const existing = await this.getCertificateById(id);
     if (!existing) return void 0;
-    if (updates.fullName !== void 0 || updates.publicVerificationConsent !== void 0) {
+    if (updates.fullName !== void 0 || updates.publicVerificationConsent !== void 0 || updates.publicStudentId !== void 0) {
       const studentPatch = {
         updatedAt: /* @__PURE__ */ new Date()
       };
+      if (updates.publicStudentId !== void 0) {
+        const nextStudentId = updates.publicStudentId.trim();
+        const conflict = await db.select({ id: students.id }).from(students).where(
+          (0, import_drizzle_orm.and)(
+            (0, import_drizzle_orm.eq)(students.publicStudentId, nextStudentId),
+            (0, import_drizzle_orm.ne)(students.id, existing.studentId)
+          )
+        ).limit(1);
+        if (conflict.length > 0) {
+          throw new Error(`Student ID "${nextStudentId}" already exists.`);
+        }
+        studentPatch.publicStudentId = nextStudentId;
+      }
       if (updates.fullName !== void 0) {
         const clean = updates.fullName.trim().replace(/\s+/g, " ");
         studentPatch.fullName = clean;
@@ -357,6 +380,19 @@ var DatabaseStorage = class {
     const certPatch = {
       updatedAt: /* @__PURE__ */ new Date()
     };
+    if (updates.certificateId !== void 0) {
+      const nextCertId = updates.certificateId.trim();
+      const conflict = await db.select({ id: certificates.id }).from(certificates).where(
+        (0, import_drizzle_orm.and)(
+          (0, import_drizzle_orm.eq)(certificates.certificateId, nextCertId),
+          (0, import_drizzle_orm.ne)(certificates.id, id)
+        )
+      ).limit(1);
+      if (conflict.length > 0) {
+        throw new Error(`Certificate ID "${nextCertId}" already exists.`);
+      }
+      certPatch.certificateId = nextCertId;
+    }
     if (updates.courseName !== void 0)
       certPatch.courseName = updates.courseName.trim();
     if (updates.programType !== void 0)
@@ -403,7 +439,49 @@ var DatabaseStorage = class {
     if (remaining.length === 0) {
       await db.delete(students).where((0, import_drizzle_orm.eq)(students.id, existing.studentId));
     }
+    await this.resequenceIds();
     return existing;
+  }
+  async resequenceIds() {
+    if (!db) throw new Error("Database not connected");
+    const allStudents = await db.select().from(students).orderBy((0, import_drizzle_orm.asc)(students.id));
+    const stuSeqByYear = {};
+    const stuUpdates = [];
+    for (const s of allStudents) {
+      const yr = extractIdYear(s.publicStudentId, s.createdAt);
+      stuSeqByYear[yr] = (stuSeqByYear[yr] ?? 0) + 1;
+      const targetId = formatSeqId("VY-STU", yr, stuSeqByYear[yr]);
+      if (targetId !== s.publicStudentId) {
+        stuUpdates.push({ id: s.id, targetId });
+      }
+    }
+    if (stuUpdates.length > 0) {
+      for (const u of stuUpdates) {
+        await db.update(students).set({ publicStudentId: `__TMP_STU_${u.id}__`, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(students.id, u.id));
+      }
+      for (const u of stuUpdates) {
+        await db.update(students).set({ publicStudentId: u.targetId, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(students.id, u.id));
+      }
+    }
+    const allCerts = await db.select().from(certificates).orderBy((0, import_drizzle_orm.asc)(certificates.id));
+    const certSeqByYear = {};
+    const certUpdates = [];
+    for (const c of allCerts) {
+      const yr = extractIdYear(c.certificateId, c.createdAt);
+      certSeqByYear[yr] = (certSeqByYear[yr] ?? 0) + 1;
+      const targetId = formatSeqId("VY-CERT", yr, certSeqByYear[yr]);
+      if (targetId !== c.certificateId) {
+        certUpdates.push({ id: c.id, targetId });
+      }
+    }
+    if (certUpdates.length > 0) {
+      for (const u of certUpdates) {
+        await db.update(certificates).set({ certificateId: `__TMP_CERT_${u.id}__`, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(certificates.id, u.id));
+      }
+      for (const u of certUpdates) {
+        await db.update(certificates).set({ certificateId: u.targetId, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(certificates.id, u.id));
+      }
+    }
   }
   async deleteAllCertificates() {
     if (!db) throw new Error("Database not connected");
@@ -638,9 +716,10 @@ var MemStorage = class {
         (c) => c.student.fullName.toLowerCase().includes(q) || c.student.publicStudentId.toLowerCase().includes(q) || c.certificateId.toLowerCase().includes(q) || c.courseName.toLowerCase().includes(q)
       );
     }
-    return list.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    return list.sort((a, b) => {
+      const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return diff !== 0 ? diff : b.id - a.id;
+    });
   }
   async getCertificateById(id) {
     const cert = this.certificatesList.find((c) => c.id === id);
@@ -663,6 +742,27 @@ var MemStorage = class {
     const cert = this.certificatesList.find((c) => c.id === id);
     if (!cert) return void 0;
     const student = this.studentsList.find((s) => s.id === cert.studentId);
+    if (updates.publicStudentId !== void 0 && student) {
+      const nextStudentId = updates.publicStudentId.trim();
+      const conflict = this.studentsList.some(
+        (s) => s.publicStudentId === nextStudentId && s.id !== student.id
+      );
+      if (conflict) {
+        throw new Error(`Student ID "${nextStudentId}" already exists.`);
+      }
+      student.publicStudentId = nextStudentId;
+      student.updatedAt = /* @__PURE__ */ new Date();
+    }
+    if (updates.certificateId !== void 0) {
+      const nextCertId = updates.certificateId.trim();
+      const conflict = this.certificatesList.some(
+        (c) => c.certificateId === nextCertId && c.id !== cert.id
+      );
+      if (conflict) {
+        throw new Error(`Certificate ID "${nextCertId}" already exists.`);
+      }
+      cert.certificateId = nextCertId;
+    }
     if (student) {
       if (updates.fullName !== void 0) {
         const clean = updates.fullName.trim().replace(/\s+/g, " ");
@@ -726,8 +826,27 @@ var MemStorage = class {
         (s) => s.id !== cert.studentId
       );
     }
+    this.resequenceIds();
     this.persistDevSnapshot();
     return attached;
+  }
+  resequenceIds() {
+    const stuSeqByYear = {};
+    const sortedStudents = [...this.studentsList].sort((a, b) => a.id - b.id);
+    for (const s of sortedStudents) {
+      const yr = extractIdYear(s.publicStudentId, s.createdAt);
+      stuSeqByYear[yr] = (stuSeqByYear[yr] ?? 0) + 1;
+      s.publicStudentId = formatSeqId("VY-STU", yr, stuSeqByYear[yr]);
+      s.updatedAt = /* @__PURE__ */ new Date();
+    }
+    const certSeqByYear = {};
+    const sortedCerts = [...this.certificatesList].sort((a, b) => a.id - b.id);
+    for (const c of sortedCerts) {
+      const yr = extractIdYear(c.certificateId, c.createdAt);
+      certSeqByYear[yr] = (certSeqByYear[yr] ?? 0) + 1;
+      c.certificateId = formatSeqId("VY-CERT", yr, certSeqByYear[yr]);
+      c.updatedAt = /* @__PURE__ */ new Date();
+    }
   }
   async deleteAllCertificates() {
     const deletedCertificates = this.certificatesList.length;
@@ -1357,6 +1476,8 @@ var issueBatchSchema = import_zod3.z.object({
   items: import_zod3.z.array(issueItemSchema).min(1).max(200)
 });
 var updateCertSchema = import_zod3.z.object({
+  publicStudentId: import_zod3.z.string().min(2).max(64).optional(),
+  certificateId: import_zod3.z.string().min(2).max(64).optional(),
   fullName: import_zod3.z.string().min(2).max(160).optional(),
   courseName: import_zod3.z.string().min(2).max(160).optional(),
   programType: import_zod3.z.string().min(2).max(120).optional(),
@@ -1477,20 +1598,28 @@ function registerCertifyRoutes(app2) {
         message: parsed.error.errors[0]?.message || "Invalid update payload."
       });
     }
-    const updated = await storage.updateCertificate(id, parsed.data);
-    if (!updated) {
-      return res.status(404).json({ message: "Certificate not found." });
+    try {
+      const updated = await storage.updateCertificate(id, parsed.data);
+      if (!updated) {
+        return res.status(404).json({ message: "Certificate not found." });
+      }
+      const actor = req.adminUser;
+      await storage.createAuditLog({
+        actor,
+        action: "UPDATE_RECORD",
+        targetType: "CERTIFICATE",
+        targetId: updated.certificateId,
+        details: JSON.stringify(parsed.data),
+        ipAddress: getClientIp(req)
+      });
+      res.json({ certificate: updated });
+    } catch (err) {
+      if (err?.message?.includes("already exists")) {
+        return res.status(409).json({ message: err.message });
+      }
+      console.error("[VY CERTIFY] Update certificate failed:", err);
+      res.status(500).json({ message: "Failed to update certificate." });
     }
-    const actor = req.adminUser;
-    await storage.createAuditLog({
-      actor,
-      action: "UPDATE_RECORD",
-      targetType: "CERTIFICATE",
-      targetId: updated.certificateId,
-      details: JSON.stringify(parsed.data),
-      ipAddress: getClientIp(req)
-    });
-    res.json({ certificate: updated });
   });
   app2.post("/api/admin/certificates/:id/revoke", requireAdmin, async (req, res) => {
     const id = Number(req.params.id);
