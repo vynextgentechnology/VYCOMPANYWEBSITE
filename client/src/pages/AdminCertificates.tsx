@@ -65,6 +65,7 @@ import {
   Loader2,
   CheckCircle2,
   Trash2,
+  Plus,
 } from "lucide-react";
 
 const MAX_PDF_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -460,8 +461,67 @@ export default function AdminCertificates() {
     });
   };
 
+  const createManualRow = (pageNumber: number): ExtractedCertificateRow => ({
+    pageNumber,
+    pageWidth: 842,
+    pageHeight: 595,
+    rotation: 0,
+    fullName: "",
+    courseName: "",
+    programType: "Internship Training",
+    startDate: "",
+    completionDate: "",
+    durationDays: 0,
+    durationLabel: "",
+    issueDate: "",
+    issuedBy: "VY NEXTGEN TECHNOLOGY",
+    rawText: "",
+    needsOcr: false,
+    extractionConfidence: "high",
+    status: "Needs Review",
+    placement: getDefaultQrPlacement(842, 595),
+  });
+
+  const handleStartManualEntry = () => {
+    const manualFingerprint = `manual-${
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    }`;
+    setPdfBytes(null);
+    setPdfFileName("");
+    setDuplicateCerts(null);
+    setIssuedBatch(null);
+    setPdfFingerprint(manualFingerprint);
+    setRows([createManualRow(1)]);
+    setSelectedPage(1);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleAddManualRow = () => {
+    setRows((prev) => {
+      const nextPage =
+        prev.length > 0 ? Math.max(...prev.map((r) => r.pageNumber)) + 1 : 1;
+      return [...prev, createManualRow(nextPage)];
+    });
+  };
+
+  const handleRemoveManualRow = (pageNumber: number) => {
+    setRows((prev) => {
+      const remaining = prev
+        .filter((r) => r.pageNumber !== pageNumber)
+        .map((r, idx) => ({ ...r, pageNumber: idx + 1 }));
+      if (remaining.length === 0) {
+        setPdfFingerprint("");
+      }
+      return remaining;
+    });
+  };
+
   const handleConfirmAndGenerate = async () => {
-    if (rows.length === 0 || !pdfBytes) return;
+    if (rows.length === 0) return;
 
     const incomplete = rows.filter(
       (r) =>
@@ -494,7 +554,9 @@ export default function AdminCertificates() {
           issueDate: r.issueDate.trim() ? r.issueDate.trim() : null,
           issuedBy: r.issuedBy.trim() || "VY NEXTGEN TECHNOLOGY",
           originalPdfPage: r.pageNumber,
-          sourceFileFingerprint: pdfFingerprint,
+          sourceFileFingerprint:
+            pdfFingerprint ||
+            `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
           qrPlacementConfig:
             r.placement || getDefaultQrPlacement(r.pageWidth, r.pageHeight),
           publicVerificationConsent: true,
@@ -532,7 +594,9 @@ export default function AdminCertificates() {
 
       toast({
         title: "QR Codes & Student IDs Generated",
-        description: `Successfully issued ${issued.length} certificate record(s). Ready to download stamped PDFs.`,
+        description: pdfBytes
+          ? `Successfully issued ${issued.length} certificate record(s). Ready to download stamped PDFs.`
+          : `Successfully issued ${issued.length} certificate record(s). Ready to download QR PNGs or export.`,
       });
     } catch {
       toast({
@@ -913,12 +977,16 @@ export default function AdminCertificates() {
               />
               <Upload className="w-10 h-10 text-cyan-400 mx-auto mb-3" />
               <h2 className="text-lg font-bold text-white">
-                {pdfFileName ? `Loaded: ${pdfFileName}` : "Upload Completed Certificate PDF"}
+                {pdfFileName
+                  ? `Loaded: ${pdfFileName}`
+                  : rows.length > 0
+                  ? "Manual Certificate Entry Mode (No PDF)"
+                  : "Upload Completed Certificate PDF"}
               </h2>
               <p className="text-xs text-slate-400 mt-1 max-w-lg mx-auto">
-                Supports single-page and multi-page certificate PDFs (up to 50 MB). Original layout, fonts, logos, seals, and signatures remain untouched.
+                Supports single-page and multi-page certificate PDFs (up to 50 MB), or enter certificate details manually without uploading a PDF.
               </p>
-              <div className="mt-4">
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
                 <Button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -926,6 +994,16 @@ export default function AdminCertificates() {
                   className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
                 >
                   {extracting ? "Extracting..." : "Select Certificate PDF"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleStartManualEntry}
+                  disabled={extracting}
+                  className="border-slate-600 bg-slate-950/80 text-slate-200 hover:bg-slate-800 hover:text-white"
+                >
+                  <Plus className="w-4 h-4 mr-1.5" />
+                  Add Manually Without PDF
                 </Button>
               </div>
               {extracting && (
@@ -974,46 +1052,64 @@ export default function AdminCertificates() {
                   </div>
 
                   {!issuedBatch ? (
-                    <Button
-                      type="button"
-                      onClick={handleConfirmAndGenerate}
-                      disabled={issuing}
-                      className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
-                    >
-                      {issuing ? (
-                        <>
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                          Generating...
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2 className="w-4 h-4 mr-2" />
-                          Confirm & Generate QR Codes
-                        </>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!pdfBytes && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={handleAddManualRow}
+                          disabled={issuing}
+                          className="border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"
+                        >
+                          <Plus className="w-4 h-4 mr-1.5" />
+                          Add Row
+                        </Button>
                       )}
-                    </Button>
+                      <Button
+                        type="button"
+                        onClick={handleConfirmAndGenerate}
+                        disabled={issuing}
+                        className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
+                      >
+                        {issuing ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Generating...
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-4 h-4 mr-2" />
+                            Confirm & Generate QR Codes
+                          </>
+                        )}
+                      </Button>
+                    </div>
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        onClick={handleDownloadCompletePdf}
-                        className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
-                      >
-                        <Download className="w-4 h-4 mr-1.5" />
-                        Download Complete Stamped PDF
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={handleDownloadAllZip}
-                        disabled={Boolean(zipProgress)}
-                        className="border-slate-700 bg-slate-950 text-white"
-                      >
-                        <FileArchive className="w-4 h-4 mr-1.5" />
-                        {zipProgress
-                          ? `Zipping ${zipProgress.done}/${zipProgress.total}...`
-                          : "Download All (ZIP)"}
-                      </Button>
+                      {pdfBytes && (
+                        <>
+                          <Button
+                            type="button"
+                            onClick={handleDownloadCompletePdf}
+                            className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
+                          >
+                            <Download className="w-4 h-4 mr-1.5" />
+                            Download Complete Stamped PDF
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={handleDownloadAllZip}
+                            disabled={Boolean(zipProgress)}
+                            className="border-slate-700 bg-slate-950 text-white"
+                          >
+                            <FileArchive className="w-4 h-4 mr-1.5" />
+                            {zipProgress
+                              ? `Zipping ${zipProgress.done}/${zipProgress.total}...`
+                              : "Download All (ZIP)"}
+                          </Button>
+                        </>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -1151,7 +1247,7 @@ export default function AdminCertificates() {
                               >
                                 {row.status}
                               </Badge>
-                              {!issuedBatch && (
+                              {!issuedBatch && pdfBytes && (
                                 <Button
                                   type="button"
                                   variant="ghost"
@@ -1168,20 +1264,37 @@ export default function AdminCertificates() {
                                   {ocrBusyPage === row.pageNumber ? "OCR..." : "OCR"}
                                 </Button>
                               )}
+                              {!issuedBatch && !pdfBytes && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRemoveManualRow(row.pageNumber);
+                                  }}
+                                  className="h-7 px-2 text-[11px] text-rose-400 hover:text-rose-300"
+                                  title="Remove this manual entry"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </Button>
+                              )}
                               {issuedBatch && issuedMatch && (
                                 <>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleDownloadSinglePdf(row);
-                                    }}
-                                    className="h-7 px-2 text-[11px] border-slate-700 bg-slate-950 text-white"
-                                  >
-                                    PDF
-                                  </Button>
+                                  {pdfBytes && (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDownloadSinglePdf(row);
+                                      }}
+                                      className="h-7 px-2 text-[11px] border-slate-700 bg-slate-950 text-white"
+                                    >
+                                      PDF
+                                    </Button>
+                                  )}
                                   <Button
                                     type="button"
                                     variant="outline"
