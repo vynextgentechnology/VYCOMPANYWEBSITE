@@ -143,6 +143,8 @@ export default function AdminCertificates() {
   });
   const [revokingCert, setRevokingCert] = useState<CertificateWithStudent | null>(null);
   const [revokeReason, setRevokeReason] = useState("");
+  const [deletingCert, setDeletingCert] = useState<CertificateWithStudent | null>(null);
+  const [deletingCertBusy, setDeletingCertBusy] = useState(false);
   const [removeAllOpen, setRemoveAllOpen] = useState(false);
   const [removingAll, setRemovingAll] = useState(false);
 
@@ -754,6 +756,44 @@ export default function AdminCertificates() {
     if (res.ok) {
       await fetchManagedCerts();
       toast({ title: "Certificate Restored" });
+    }
+  };
+
+  const handleDeleteSingleCert = async () => {
+    if (!deletingCert) return;
+    setDeletingCertBusy(true);
+    try {
+      const res = await adminFetch(`/api/admin/certificates/${deletingCert.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          title: "Delete Failed",
+          description: data.message || "Could not delete certificate.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const deletedId = deletingCert.id;
+      const deletedCertCode = deletingCert.certificateId;
+      setDeletingCert(null);
+      setManagedCerts((prev) => prev.filter((c) => c.id !== deletedId));
+      setIssuedBatch((prev) =>
+        prev ? prev.filter((c) => c.id !== deletedId) : null
+      );
+      toast({
+        title: "Certificate Deleted",
+        description: `Permanently deleted ${deletedCertCode}.`,
+      });
+    } catch {
+      toast({
+        title: "Error",
+        description: "Network error while deleting certificate.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingCertBusy(false);
     }
   };
 
@@ -1566,6 +1606,16 @@ export default function AdminCertificates() {
                               Restore
                             </Button>
                           )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 border-rose-500/40 text-rose-300 bg-rose-950/30 hover:bg-rose-900/50 hover:text-rose-200"
+                            onClick={() => setDeletingCert(cert)}
+                          >
+                            <Trash2 className="w-3 h-3 mr-1" />
+                            Delete
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -1730,6 +1780,50 @@ export default function AdminCertificates() {
             </Button>
             <Button variant="destructive" onClick={handleRevoke}>
               Confirm Revocation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Single Certificate Modal */}
+      <Dialog
+        open={Boolean(deletingCert)}
+        onOpenChange={(o) => !o && !deletingCertBusy && setDeletingCert(null)}
+      >
+        <DialogContent className="bg-slate-900 border-slate-800 text-white">
+          <DialogHeader>
+            <DialogTitle className="text-rose-400 flex items-center gap-2">
+              <Trash2 className="w-5 h-5" />
+              Delete Certificate ({deletingCert?.certificateId})
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            This will permanently delete the certificate for{" "}
+            <strong className="text-white">{deletingCert?.student.fullName}</strong> (
+            <span className="font-mono">{deletingCert?.student.publicStudentId}</span>). Any QR
+            code or verification link for this certificate will stop working.
+          </p>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={deletingCertBusy}
+              onClick={() => setDeletingCert(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deletingCertBusy}
+              onClick={handleDeleteSingleCert}
+            >
+              {deletingCertBusy ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                "Delete Certificate"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

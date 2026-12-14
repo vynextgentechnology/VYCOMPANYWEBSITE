@@ -97,6 +97,7 @@ export interface IStorage {
     reason: string
   ): Promise<CertificateWithStudent | undefined>;
   restoreCertificate(id: number): Promise<CertificateWithStudent | undefined>;
+  deleteCertificate(id: number): Promise<CertificateWithStudent | undefined>;
   deleteAllCertificates(): Promise<{ deletedCertificates: number; deletedStudents: number }>;
   createAuditLog(
     entry: InsertCertificateAuditLog
@@ -455,6 +456,27 @@ export class DatabaseStorage implements IStorage {
       })
       .where(eq(certificates.id, id));
     return this.getCertificateById(id);
+  }
+
+  async deleteCertificate(
+    id: number
+  ): Promise<CertificateWithStudent | undefined> {
+    if (!db) throw new Error("Database not connected");
+    const existing = await this.getCertificateById(id);
+    if (!existing) return undefined;
+
+    await db.delete(certificates).where(eq(certificates.id, id));
+
+    const remaining = await db
+      .select({ id: certificates.id })
+      .from(certificates)
+      .where(eq(certificates.studentId, existing.studentId))
+      .limit(1);
+    if (remaining.length === 0) {
+      await db.delete(students).where(eq(students.id, existing.studentId));
+    }
+
+    return existing;
   }
 
   async deleteAllCertificates(): Promise<{
@@ -871,6 +893,28 @@ export class MemStorage implements IStorage {
     cert.updatedAt = new Date();
     this.persistDevSnapshot();
     return this.attachStudent(cert);
+  }
+
+  async deleteCertificate(
+    id: number
+  ): Promise<CertificateWithStudent | undefined> {
+    const idx = this.certificatesList.findIndex((c) => c.id === id);
+    if (idx === -1) return undefined;
+    const cert = this.certificatesList[idx];
+    const attached = this.attachStudent(cert);
+    this.certificatesList.splice(idx, 1);
+
+    const hasOtherCerts = this.certificatesList.some(
+      (c) => c.studentId === cert.studentId
+    );
+    if (!hasOtherCerts) {
+      this.studentsList = this.studentsList.filter(
+        (s) => s.id !== cert.studentId
+      );
+    }
+
+    this.persistDevSnapshot();
+    return attached;
   }
 
   async deleteAllCertificates(): Promise<{

@@ -394,6 +394,17 @@ var DatabaseStorage = class {
     }).where((0, import_drizzle_orm.eq)(certificates.id, id));
     return this.getCertificateById(id);
   }
+  async deleteCertificate(id) {
+    if (!db) throw new Error("Database not connected");
+    const existing = await this.getCertificateById(id);
+    if (!existing) return void 0;
+    await db.delete(certificates).where((0, import_drizzle_orm.eq)(certificates.id, id));
+    const remaining = await db.select({ id: certificates.id }).from(certificates).where((0, import_drizzle_orm.eq)(certificates.studentId, existing.studentId)).limit(1);
+    if (remaining.length === 0) {
+      await db.delete(students).where((0, import_drizzle_orm.eq)(students.id, existing.studentId));
+    }
+    return existing;
+  }
   async deleteAllCertificates() {
     if (!db) throw new Error("Database not connected");
     const deletedCerts = await db.delete(certificates).returning({ id: certificates.id });
@@ -700,6 +711,23 @@ var MemStorage = class {
     cert.updatedAt = /* @__PURE__ */ new Date();
     this.persistDevSnapshot();
     return this.attachStudent(cert);
+  }
+  async deleteCertificate(id) {
+    const idx = this.certificatesList.findIndex((c) => c.id === id);
+    if (idx === -1) return void 0;
+    const cert = this.certificatesList[idx];
+    const attached = this.attachStudent(cert);
+    this.certificatesList.splice(idx, 1);
+    const hasOtherCerts = this.certificatesList.some(
+      (c) => c.studentId === cert.studentId
+    );
+    if (!hasOtherCerts) {
+      this.studentsList = this.studentsList.filter(
+        (s) => s.id !== cert.studentId
+      );
+    }
+    this.persistDevSnapshot();
+    return attached;
   }
   async deleteAllCertificates() {
     const deletedCertificates = this.certificatesList.length;
@@ -1506,6 +1534,34 @@ function registerCertifyRoutes(app2) {
       ipAddress: getClientIp(req)
     });
     res.json({ certificate: updated });
+  });
+  app2.delete("/api/admin/certificates/:id", requireAdmin, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: "Invalid certificate ID." });
+    }
+    try {
+      const deleted = await storage.deleteCertificate(id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Certificate not found." });
+      }
+      const actor = req.adminUser;
+      await storage.createAuditLog({
+        actor,
+        action: "DELETE",
+        targetType: "CERTIFICATE",
+        targetId: deleted.certificateId,
+        details: JSON.stringify({
+          studentName: deleted.student.fullName,
+          publicStudentId: deleted.student.publicStudentId
+        }),
+        ipAddress: getClientIp(req)
+      });
+      res.json({ deleted: true, certificate: deleted });
+    } catch (err) {
+      console.error("[VY CERTIFY] Delete certificate failed:", err);
+      res.status(500).json({ message: "Failed to delete certificate." });
+    }
   });
   app2.delete("/api/admin/certificates", requireAdmin, async (req, res) => {
     try {

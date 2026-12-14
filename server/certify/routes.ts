@@ -285,6 +285,38 @@ export function registerCertifyRoutes(app: Express) {
     res.json({ certificate: updated });
   });
 
+  app.delete("/api/admin/certificates/:id", requireAdmin, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: "Invalid certificate ID." });
+    }
+
+    try {
+      const deleted = await storage.deleteCertificate(id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Certificate not found." });
+      }
+
+      const actor = (req as any).adminUser as string;
+      await storage.createAuditLog({
+        actor,
+        action: "DELETE",
+        targetType: "CERTIFICATE",
+        targetId: deleted.certificateId,
+        details: JSON.stringify({
+          studentName: deleted.student.fullName,
+          publicStudentId: deleted.student.publicStudentId,
+        }),
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ deleted: true, certificate: deleted });
+    } catch (err) {
+      console.error("[VY CERTIFY] Delete certificate failed:", err);
+      res.status(500).json({ message: "Failed to delete certificate." });
+    }
+  });
+
   app.delete("/api/admin/certificates", requireAdmin, async (req, res) => {
     try {
       const result = await storage.deleteAllCertificates();
