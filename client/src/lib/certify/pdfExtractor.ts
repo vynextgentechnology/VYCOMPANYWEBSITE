@@ -31,11 +31,32 @@ export async function computePdfFingerprint(bytes: ArrayBuffer): Promise<string>
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const MONTH_NAMES_PATTERN =
+  "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+
+const DATE_VALUE_PATTERN =
+  `(?:\\d{1,2}[\\/\\-]\\d{1,2}[\\/\\-]\\d{4}|\\d{4}[\\/\\-]\\d{1,2}[\\/\\-]\\d{1,2}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_NAMES_PATTERN}\\s*,?\\s*\\d{4}|${MONTH_NAMES_PATTERN}\\s+\\d{1,2}(?:st|nd|rd|th)?\\s*,?\\s*\\d{4})`;
+
+const MONTH_MAP: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
 /**
- * Parses DD/MM/YYYY, DD-MM-YYYY, or YYYY-MM-DD into a UTC Date.
+ * Parses DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD, or "27 November 2026" into a UTC Date.
  */
 export function parseFlexibleDateUtc(dateStr: string): Date | null {
-  const clean = dateStr.trim();
+  const clean = dateStr.trim().replace(/(\d)(st|nd|rd|th)\b/gi, "$1");
   if (!clean) return null;
 
   // DD/MM/YYYY or DD-MM-YYYY
@@ -57,6 +78,28 @@ export function parseFlexibleDateUtc(dateStr: string): Date | null {
     const day = parseInt(m[3], 10);
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return new Date(Date.UTC(year, month - 1, day));
+    }
+  }
+
+  // "27 November 2026" or "27 Nov, 2026"
+  m = clean.match(/^(\d{1,2})\s+([A-Za-z]+)\s*,?\s*(\d{4})$/);
+  if (m) {
+    const day = parseInt(m[1], 10);
+    const month = MONTH_MAP[m[2].toLowerCase()];
+    const year = parseInt(m[3], 10);
+    if (month !== undefined && day >= 1 && day <= 31) {
+      return new Date(Date.UTC(year, month, day));
+    }
+  }
+
+  // "November 27, 2026"
+  m = clean.match(/^([A-Za-z]+)\s+(\d{1,2})\s*,?\s*(\d{4})$/);
+  if (m) {
+    const month = MONTH_MAP[m[1].toLowerCase()];
+    const day = parseInt(m[2], 10);
+    const year = parseInt(m[3], 10);
+    if (month !== undefined && day >= 1 && day <= 31) {
+      return new Date(Date.UTC(year, month, day));
     }
   }
 
@@ -94,12 +137,19 @@ export function calculateInclusiveDuration(
 }
 
 function cleanLine(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
+  return s
+    .replace(/\uFB01/g, "fi")
+    .replace(/\uFB02/g, "fl")
+    .replace(/\u00A0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function isLikelyHeaderOrFooter(line: string): boolean {
-  const lower = line.toLowerCase();
+  const lower = line.toLowerCase().trim();
   return (
+    lower === "certificate" ||
+    lower === "of internship" ||
     lower.includes("vy nextgen") ||
     lower.includes("certificate of") ||
     lower.includes("internship certificate") ||
@@ -113,10 +163,34 @@ function isLikelyHeaderOrFooter(line: string): boolean {
     lower.includes("karur") ||
     lower.includes("tamil nadu") ||
     lower.includes("this is to certify") ||
+    lower.includes("certify that") ||
     lower.includes("has successfully") ||
+    lower.includes("successfully completed") ||
     lower.includes("proudly presented") ||
-    lower.includes("presented to")
+    lower.includes("presented to") ||
+    lower.includes("awarded to") ||
+    lower.includes("bearing register") ||
+    lower.includes("register no") ||
+    lower.includes("certificate id") ||
+    lower.includes("date of issue") ||
+    lower.includes("scan to verify") ||
+    lower.includes("we appreciate") ||
+    lower.includes("future endeavors")
   );
+}
+
+function sanitizeNameCandidate(candidate: string): string {
+  return candidate
+    .replace(/^[^A-Za-z]+|[^A-Za-z.\s']+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isValidNameCandidate(candidate: string): boolean {
+  const cleaned = sanitizeNameCandidate(candidate);
+  if (!cleaned || cleaned.length < 2 || cleaned.length > 70) return false;
+  if (isLikelyHeaderOrFooter(cleaned)) return false;
+  return /^[A-Za-z][A-Za-z.\s']{1,70}$/.test(cleaned);
 }
 
 /**
@@ -163,26 +237,29 @@ export function parseCertificateText(rawText: string): {
   const explicitNameMatch = joined.match(
     /(?:Student\s*Name|Candidate\s*Name|Name)\s*[:\-]\s*([A-Za-z][A-Za-z.\s]{1,80})/i
   );
-  if (explicitNameMatch) {
-    fullName = cleanLine(explicitNameMatch[1]);
+  if (explicitNameMatch && isValidNameCandidate(explicitNameMatch[1])) {
+    fullName = sanitizeNameCandidate(explicitNameMatch[1]);
   } else {
     // Look for the line right after "certify that" / "presented to" / "awarded to"
     for (let i = 0; i < lines.length; i++) {
       if (/(?:certify\s+that|presented\s+to|awarded\s+to)/i.test(lines[i])) {
         // Check remainder of same line first
-        const sameLineAfter = lines[i].replace(
-          /.*?(?:certify\s+that|presented\s+to|awarded\s+to)\s*[:\-]?\s*/i,
-          ""
-        ).trim();
-        if (sameLineAfter && !/has\s+successfully/i.test(sameLineAfter) && sameLineAfter.length >= 2) {
-          fullName = sameLineAfter.replace(/\s+has\s+successfully.*$/i, "").trim();
+        const sameLineAfter = lines[i]
+          .replace(/.*?(?:certify\s+that|presented\s+to|awarded\s+to)\s*[:\-]?\s*/i, "")
+          .replace(/\s+(?:bearing\s+register|has\s+successfully).*$/i, "")
+          .trim();
+        if (isValidNameCandidate(sameLineAfter)) {
+          fullName = sanitizeNameCandidate(sameLineAfter);
           break;
         }
         // Otherwise look at the next non-empty line(s)
-        for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
+        for (let j = i + 1; j < Math.min(i + 5, lines.length); j++) {
           const candidate = lines[j];
-          if (!isLikelyHeaderOrFooter(candidate) && /^[A-Za-z][A-Za-z.\s']{1,70}$/.test(candidate)) {
-            fullName = candidate;
+          if (/(?:bearing\s+register|has\s+successfully)/i.test(candidate)) {
+            break;
+          }
+          if (isValidNameCandidate(candidate)) {
+            fullName = sanitizeNameCandidate(candidate);
             break;
           }
         }
@@ -190,24 +267,25 @@ export function parseCertificateText(rawText: string): {
       }
     }
 
-    // Fallback: text/line immediately preceding "(He/She) has successfully completed"
+    // Fallback: text/line immediately preceding "(He/She) has successfully completed" or "Bearing Register No."
     if (!fullName) {
       for (let i = 0; i < lines.length; i++) {
-        if (/(?:He\/She\s+|She\s+|He\s+)?has\s+successfully\s+completed/i.test(lines[i])) {
+        if (/(?:bearing\s+register|(?:He\/She\s+|She\s+|He\s+)?has\s+successfully\s+completed)/i.test(lines[i])) {
           const beforeOnSameLine = lines[i]
-            .replace(/\s*(?:He\/She\s+|She\s+|He\s+)?has\s+successfully\s+completed.*$/i, "")
+            .replace(/\s*(?:bearing\s+register|(?:He\/She\s+|She\s+|He\s+)?has\s+successfully\s+completed).*$/i, "")
             .trim();
-          if (beforeOnSameLine && !isLikelyHeaderOrFooter(beforeOnSameLine) && beforeOnSameLine.length >= 2) {
-            fullName = beforeOnSameLine;
+          if (isValidNameCandidate(beforeOnSameLine)) {
+            fullName = sanitizeNameCandidate(beforeOnSameLine);
             break;
           }
-          if (i > 0) {
-            const prevLine = lines[i - 1];
-            if (!isLikelyHeaderOrFooter(prevLine) && /^[A-Za-z][A-Za-z.\s']{1,70}$/.test(prevLine)) {
-              fullName = prevLine;
+          for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+            const prevLine = lines[j];
+            if (isValidNameCandidate(prevLine)) {
+              fullName = sanitizeNameCandidate(prevLine);
               break;
             }
           }
+          if (fullName) break;
         }
       }
     }
@@ -216,14 +294,14 @@ export function parseCertificateText(rawText: string): {
   // 4. Course Name
   let courseName = "";
   const explicitCourseMatch = joined.match(
-    /(?:Course\s*Name|Course|Domain|Track|Program\s*Name)\s*[:\-]\s*([^\n\r]{2,80})/i
+    /(?:Course\s*Name|Course|Domain|Track|Program\s*Name)\s*[:\-]\s*([^\n\r]{2,100})/i
   );
   if (explicitCourseMatch) {
-    courseName = cleanLine(explicitCourseMatch[1]).replace(/\s+(?:from|during|between)\s+\d{1,2}[\/\-].*$/i, "").trim();
+    courseName = cleanLine(explicitCourseMatch[1]).replace(/\s+(?:from|during|between)\s+.*$/i, "").trim();
   } else {
     // Common certificate phrasing: "completed [an] Internship [Training] in "Course" from <date> to <date>"
     const phraseMatch = singleSpace.match(
-      /(?:internship(?:\s+training)?|training|course|program)\s+(?:in|on)\s+["'“”]?([A-Za-z0-9/&+\-.\s]{2,60}?)["'“”]?(?=\s+(?:from|between|starting|during|conducted|at|with|on\s+\d)\b|[.,;\n]|$)/i
+      /(?:internship(?:\s+training)?|training|course|program)\s+(?:in|on)\s+["'“”]?([A-Za-z0-9/&+\-.\s]{2,100}?)["'“”]?(?=\s+(?:from|between|starting|during|conducted|at|with|on\s+\d)\b|[.,;\n]|$)/i
     );
     if (phraseMatch) {
       courseName = cleanLine(phraseMatch[1]).replace(/^["'“”]+|["'“”]+$/g, "").trim();
@@ -235,34 +313,32 @@ export function parseCertificateText(rawText: string): {
   let completionDate = "";
 
   const startLabel = singleSpace.match(
-    /(?:Start\s*Date|From)\s*[:\-]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})/i
+    new RegExp(`(?:Start\\s*Date|From)\\s*[:\\-]?\\s*(${DATE_VALUE_PATTERN})`, "i")
   );
   const endLabel = singleSpace.match(
-    /(?:Completion\s*Date|End\s*Date|To)\s*[:\-]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})/i
+    new RegExp(`(?:Completion\\s*Date|End\\s*Date|To)\\s*[:\\-]?\\s*(${DATE_VALUE_PATTERN})`, "i")
   );
 
-  if (startLabel) startDate = startLabel[1];
-  if (endLabel) completionDate = endLabel[1];
+  if (startLabel) startDate = startLabel[1].trim();
+  if (endLabel) completionDate = endLabel[1].trim();
 
   if (!startDate || !completionDate) {
-    const allDates = singleSpace.match(
-      /\b(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\b/g
-    );
+    const allDates = singleSpace.match(new RegExp(`\\b${DATE_VALUE_PATTERN}\\b`, "gi"));
     if (allDates && allDates.length >= 2) {
-      if (!startDate) startDate = allDates[0];
-      if (!completionDate) completionDate = allDates[1];
+      if (!startDate) startDate = allDates[0].trim();
+      if (!completionDate) completionDate = allDates[1].trim();
     } else if (allDates && allDates.length === 1 && !startDate) {
-      startDate = allDates[0];
+      startDate = allDates[0].trim();
     }
   }
 
   // 6. Issue Date — ONLY extract if explicitly labeled; NEVER invent
   let issueDate = "";
   const issueLabel = singleSpace.match(
-    /(?:Issue\s*Date|Date\s*of\s*Issue|Issued\s*On)\s*[:\-]\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})/i
+    new RegExp(`(?:Issue\\s*Date|Date\\s*of\\s*Issue|Issued\\s*On)\\s*[:\\-]\\s*(${DATE_VALUE_PATTERN})`, "i")
   );
   if (issueLabel) {
-    issueDate = issueLabel[1];
+    issueDate = issueLabel[1].trim();
   }
 
   const hits = [fullName, courseName, startDate, completionDate].filter(Boolean).length;
