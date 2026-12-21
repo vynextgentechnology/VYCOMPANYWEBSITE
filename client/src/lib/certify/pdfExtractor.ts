@@ -180,10 +180,23 @@ function isLikelyHeaderOrFooter(line: string): boolean {
 }
 
 function sanitizeNameCandidate(candidate: string): string {
-  return candidate
+  let cleaned = candidate
     .replace(/^[^A-Za-z]+|[^A-Za-z.\s']+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
+  // Collapse exact duplicated phrases (e.g. from faux-bold PDF layers: "VAISNAVA S VAISNAVA S")
+  const words = cleaned.split(" ");
+  if (words.length >= 2 && words.length % 2 === 0) {
+    const half = words.length / 2;
+    const firstHalf = words.slice(0, half).join(" ");
+    const secondHalf = words.slice(half).join(" ");
+    if (firstHalf.toLowerCase() === secondHalf.toLowerCase()) {
+      cleaned = firstHalf;
+    }
+  }
+
+  return cleaned;
 }
 
 function isValidNameCandidate(candidate: string): boolean {
@@ -421,14 +434,25 @@ export async function extractCertificatesFromPdf(
     }
 
     // Sort top-to-bottom (higher y first in PDF coordinates), then left-to-right
+    // Deduplicate overlapping faux-bold/shadow text items at nearly the same (x, y)
     lineBuckets.sort((a, b) => b.y - a.y);
     const rawText = lineBuckets
-      .map((b) =>
-        b.items
-          .sort((a, b2) => a.x - b2.x)
-          .map((i) => i.str)
-          .join(" ")
-      )
+      .map((b) => {
+        const sorted = [...b.items].sort((a, b2) => a.x - b2.x);
+        const deduped: Array<{ x: number; str: string }> = [];
+        for (const item of sorted) {
+          const prev = deduped[deduped.length - 1];
+          if (
+            prev &&
+            prev.str.trim() === item.str.trim() &&
+            Math.abs(item.x - prev.x) <= 5
+          ) {
+            continue;
+          }
+          deduped.push(item);
+        }
+        return deduped.map((i) => i.str).join(" ");
+      })
       .join("\n");
 
     const needsOcr = rawText.replace(/\s+/g, "").length < 25;
