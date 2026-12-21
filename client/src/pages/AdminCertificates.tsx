@@ -788,7 +788,7 @@ export default function AdminCertificates() {
       );
       toast({
         title: "Certificate Deleted",
-        description: `Deleted ${deletedCertCode} and re-ordered remaining IDs.`,
+        description: `Permanently deleted ${deletedCertCode}.`,
       });
     } catch {
       toast({

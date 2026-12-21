@@ -193,16 +193,6 @@ function generateVerificationToken() {
 function formatSeqId(prefix, year, seq) {
   return `${prefix}-${year}-${String(seq).padStart(6, "0")}`;
 }
-function extractIdYear(idValue, fallbackDate) {
-  const match = idValue.match(/^VY-(?:STU|CERT)-(\d{4})-/i);
-  if (match) {
-    const parsed = Number(match[1]);
-    if (Number.isInteger(parsed) && parsed >= 2e3 && parsed <= 2100) {
-      return parsed;
-    }
-  }
-  return new Date(fallbackDate).getFullYear();
-}
 var DatabaseStorage = class {
   async createContactMessage(message) {
     if (!db) throw new Error("Database not connected");
@@ -439,49 +429,7 @@ var DatabaseStorage = class {
     if (remaining.length === 0) {
       await db.delete(students).where((0, import_drizzle_orm.eq)(students.id, existing.studentId));
     }
-    await this.resequenceIds();
     return existing;
-  }
-  async resequenceIds() {
-    if (!db) throw new Error("Database not connected");
-    const allStudents = await db.select().from(students).orderBy((0, import_drizzle_orm.asc)(students.id));
-    const stuSeqByYear = {};
-    const stuUpdates = [];
-    for (const s of allStudents) {
-      const yr = extractIdYear(s.publicStudentId, s.createdAt);
-      stuSeqByYear[yr] = (stuSeqByYear[yr] ?? 0) + 1;
-      const targetId = formatSeqId("VY-STU", yr, stuSeqByYear[yr]);
-      if (targetId !== s.publicStudentId) {
-        stuUpdates.push({ id: s.id, targetId });
-      }
-    }
-    if (stuUpdates.length > 0) {
-      for (const u of stuUpdates) {
-        await db.update(students).set({ publicStudentId: `__TMP_STU_${u.id}__`, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(students.id, u.id));
-      }
-      for (const u of stuUpdates) {
-        await db.update(students).set({ publicStudentId: u.targetId, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(students.id, u.id));
-      }
-    }
-    const allCerts = await db.select().from(certificates).orderBy((0, import_drizzle_orm.asc)(certificates.id));
-    const certSeqByYear = {};
-    const certUpdates = [];
-    for (const c of allCerts) {
-      const yr = extractIdYear(c.certificateId, c.createdAt);
-      certSeqByYear[yr] = (certSeqByYear[yr] ?? 0) + 1;
-      const targetId = formatSeqId("VY-CERT", yr, certSeqByYear[yr]);
-      if (targetId !== c.certificateId) {
-        certUpdates.push({ id: c.id, targetId });
-      }
-    }
-    if (certUpdates.length > 0) {
-      for (const u of certUpdates) {
-        await db.update(certificates).set({ certificateId: `__TMP_CERT_${u.id}__`, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(certificates.id, u.id));
-      }
-      for (const u of certUpdates) {
-        await db.update(certificates).set({ certificateId: u.targetId, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm.eq)(certificates.id, u.id));
-      }
-    }
   }
   async deleteAllCertificates() {
     if (!db) throw new Error("Database not connected");
@@ -826,27 +774,8 @@ var MemStorage = class {
         (s) => s.id !== cert.studentId
       );
     }
-    this.resequenceIds();
     this.persistDevSnapshot();
     return attached;
-  }
-  resequenceIds() {
-    const stuSeqByYear = {};
-    const sortedStudents = [...this.studentsList].sort((a, b) => a.id - b.id);
-    for (const s of sortedStudents) {
-      const yr = extractIdYear(s.publicStudentId, s.createdAt);
-      stuSeqByYear[yr] = (stuSeqByYear[yr] ?? 0) + 1;
-      s.publicStudentId = formatSeqId("VY-STU", yr, stuSeqByYear[yr]);
-      s.updatedAt = /* @__PURE__ */ new Date();
-    }
-    const certSeqByYear = {};
-    const sortedCerts = [...this.certificatesList].sort((a, b) => a.id - b.id);
-    for (const c of sortedCerts) {
-      const yr = extractIdYear(c.certificateId, c.createdAt);
-      certSeqByYear[yr] = (certSeqByYear[yr] ?? 0) + 1;
-      c.certificateId = formatSeqId("VY-CERT", yr, certSeqByYear[yr]);
-      c.updatedAt = /* @__PURE__ */ new Date();
-    }
   }
   async deleteAllCertificates() {
     const deletedCertificates = this.certificatesList.length;
